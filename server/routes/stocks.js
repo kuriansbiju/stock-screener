@@ -8,7 +8,7 @@ const BASE_URL = 'https://www.alphavantage.co/query'
 // Helper — pause execution for ms milliseconds
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-// Helper — fetch a single stock's quote from Alpha Vantage
+// Helper — fetch live quote data for a symbol
 const fetchQuote = async (symbol) => {
     const response = await axios.get(BASE_URL, {
         params: {
@@ -21,7 +21,7 @@ const fetchQuote = async (symbol) => {
     const quote = response.data['Global Quote']
 
     if (!quote || Object.keys(quote).length === 0) {
-        return null // symbol not found
+        return null
     }
 
     return {
@@ -33,19 +33,72 @@ const fetchQuote = async (symbol) => {
     }
 }
 
-// Helper — check if a stock passes all filters
+// Helper — fetch fundamental overview data for a symbol
+const fetchOverview = async (symbol) => {
+    const response = await axios.get(BASE_URL, {
+        params: {
+            function: 'OVERVIEW',
+            symbol: symbol,
+            apikey: API_KEY
+        }
+    })
+
+    const data = response.data
+
+    // Alpha Vantage returns an empty object if symbol has no overview data
+    if (!data || !data.Symbol) {
+        return null
+    }
+
+    return {
+        peRatio: parseFloat(data.PERatio) || null,
+        dividendYield: parseFloat(data.DividendYield) || null,
+        eps: parseFloat(data.EPS) || null,
+        marketCap: parseInt(data.MarketCapitalization) || null,
+        week52High: parseFloat(data['52WeekHigh']) || null,
+        week52Low: parseFloat(data['52WeekLow']) || null
+    }
+}
+
+// Helper — fetch both quote and overview, combine into one object
+const fetchStockData = async (symbol) => {
+    const [quote, overview] = await Promise.all([
+        fetchQuote(symbol),
+        fetchOverview(symbol)
+    ])
+
+    if (!quote) return null
+
+    // Merge both objects into one
+    return {
+        ...quote,
+        ...overview
+    }
+}
+
+// Helper — check if a stock passes all active filters
 const passesFilters = (stock, filters) => {
-    const { minPrice, maxPrice, minVolume, minChange } = filters
+    const {
+        minPrice, maxPrice,
+        minVolume,
+        minChange,
+        maxPERatio, minDividendYield,
+        minEPS, minMarketCap
+    } = filters
 
     if (minPrice !== undefined && stock.price < minPrice) return false
     if (maxPrice !== undefined && stock.price > maxPrice) return false
     if (minVolume !== undefined && stock.volume < minVolume) return false
     if (minChange !== undefined && stock.change < minChange) return false
+    if (maxPERatio !== undefined && stock.peRatio > maxPERatio) return false
+    if (minDividendYield !== undefined && stock.dividendYield < minDividendYield) return false
+    if (minEPS !== undefined && stock.eps < minEPS) return false
+    if (minMarketCap !== undefined && stock.marketCap < minMarketCap) return false
 
     return true
 }
 
-// GET /api/stocks/quote/:symbol (from Day 1)
+// GET /api/stocks/quote/:symbol
 router.get('/quote/:symbol', async (req, res) => {
     const symbol = req.params.symbol.toUpperCase().trim()
 
@@ -86,10 +139,11 @@ router.get('/quote/:symbol', async (req, res) => {
 
 // POST /api/stocks/screen
 router.post('/screen', async (req, res) => {
-    if (!req.body)
-    {
-    return res.status(400).json({ error: 'Request body is missing' })
+
+    if (!req.body) {
+        return res.status(400).json({ error: 'Request body is missing' })
     }
+
     const { symbols, filters } = req.body
 
     // Validate symbols
@@ -101,37 +155,34 @@ router.post('/screen', async (req, res) => {
         return res.status(400).json({ error: 'Maximum 5 symbols on free API tier' })
     }
 
-    // Validate each symbol format
     for (const symbol of symbols) {
         if (!symbol.match(/^[A-Z]{1,5}$/)) {
             return res.status(400).json({ error: `Invalid symbol: ${symbol}` })
         }
     }
 
-    // Validate filters
+    // Validate and clean filters
     const cleanFilters = {}
     if (filters) {
-        const { minPrice, maxPrice, minVolume, minChange } = filters
+        const filterDefs = [
+            { key: 'minPrice', parse: parseFloat },
+            { key: 'maxPrice', parse: parseFloat },
+            { key: 'minVolume', parse: parseInt },
+            { key: 'minChange', parse: parseFloat },
+            { key: 'maxPERatio', parse: parseFloat },
+            { key: 'minDividendYield', parse: parseFloat },
+            { key: 'minEPS', parse: parseFloat },
+            { key: 'minMarketCap', parse: parseInt }
+        ]
 
-        if (minPrice !== undefined) {
-            const val = parseFloat(minPrice)
-            if (isNaN(val)) return res.status(400).json({ error: 'minPrice must be a number' })
-            cleanFilters.minPrice = val
-        }
-        if (maxPrice !== undefined) {
-            const val = parseFloat(maxPrice)
-            if (isNaN(val)) return res.status(400).json({ error: 'maxPrice must be a number' })
-            cleanFilters.maxPrice = val
-        }
-        if (minVolume !== undefined) {
-            const val = parseInt(minVolume)
-            if (isNaN(val)) return res.status(400).json({ error: 'minVolume must be a number' })
-            cleanFilters.minVolume = val
-        }
-        if (minChange !== undefined) {
-            const val = parseFloat(minChange)
-            if (isNaN(val)) return res.status(400).json({ error: 'minChange must be a number' })
-            cleanFilters.minChange = val
+        for (const { key, parse } of filterDefs) {
+            if (filters[key] !== undefined) {
+                const val = parse(filters[key])
+                if (isNaN(val)) {
+                    return res.status(400).json({ error: `${key} must be a number` })
+                }
+                cleanFilters[key] = val
+            }
         }
     }
 
@@ -139,14 +190,14 @@ router.post('/screen', async (req, res) => {
         const results = []
 
         for (const symbol of symbols) {
-            const stock = await fetchQuote(symbol)
+            const stock = await fetchStockData(symbol)
 
             if (stock && passesFilters(stock, cleanFilters)) {
                 results.push(stock)
             }
 
-            // Respect Alpha Vantage rate limit — wait between calls
-            await delay(1200)
+            // Wait between stocks to respect rate limit
+            await delay(15000)
         }
 
         res.json({
