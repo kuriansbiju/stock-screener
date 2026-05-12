@@ -5,6 +5,14 @@ const axios = require('axios')
 const API_KEY = process.env.ALPHA_VANTAGE_API_KEY
 const BASE_URL = 'https://www.alphavantage.co/query'
 
+// The universe of stocks to screen against
+const STOCK_UNIVERSE = [
+    'AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL',
+    'META', 'TSLA', 'BRK', 'JPM', 'V',
+    'JNJ', 'WMT', 'XOM', 'MA', 'PG',
+    'LLY', 'HD', 'MRK', 'AVGO', 'COST'
+]
+
 // Helper — pause execution for ms milliseconds
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -45,7 +53,6 @@ const fetchOverview = async (symbol) => {
 
     const data = response.data
 
-    // Alpha Vantage returns an empty object if symbol has no overview data
     if (!data || !data.Symbol) {
         return null
     }
@@ -62,14 +69,12 @@ const fetchOverview = async (symbol) => {
 
 // Helper — fetch both quote and overview, combine into one object
 const fetchStockData = async (symbol) => {
-    const [quote, overview] = await Promise.all([
-        fetchQuote(symbol),
-        fetchOverview(symbol)
-    ])
+    const quote = await fetchQuote(symbol)
+    await delay(1200)
+    const overview = await fetchOverview(symbol)
 
     if (!quote) return null
 
-    // Merge both objects into one
     return {
         ...quote,
         ...overview
@@ -144,22 +149,7 @@ router.post('/screen', async (req, res) => {
         return res.status(400).json({ error: 'Request body is missing' })
     }
 
-    const { symbols, filters } = req.body
-
-    // Validate symbols
-    if (!symbols || !Array.isArray(symbols) || symbols.length === 0) {
-        return res.status(400).json({ error: 'Please provide an array of stock symbols' })
-    }
-
-    if (symbols.length > 5) {
-        return res.status(400).json({ error: 'Maximum 5 symbols on free API tier' })
-    }
-
-    for (const symbol of symbols) {
-        if (!symbol.match(/^[A-Z]{1,5}$/)) {
-            return res.status(400).json({ error: `Invalid symbol: ${symbol}` })
-        }
-    }
+    const { filters } = req.body
 
     // Validate and clean filters
     const cleanFilters = {}
@@ -189,14 +179,13 @@ router.post('/screen', async (req, res) => {
     try {
         const results = []
 
-        for (const symbol of symbols) {
+        for (const symbol of STOCK_UNIVERSE) {
             const stock = await fetchStockData(symbol)
 
             if (stock && passesFilters(stock, cleanFilters)) {
                 results.push(stock)
             }
 
-            // Wait between stocks to respect rate limit
             await delay(15000)
         }
 
