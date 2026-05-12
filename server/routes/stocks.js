@@ -2,10 +2,12 @@ const express = require('express')
 const router = express.Router()
 const axios = require('axios')
 
+const mockStocks = require('../mockData')
+const USE_MOCK_DATA = true
+
 const API_KEY = process.env.ALPHA_VANTAGE_API_KEY
 const BASE_URL = 'https://www.alphavantage.co/query'
 
-// The universe of stocks to screen against
 const STOCK_UNIVERSE = [
     'AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL',
     'META', 'TSLA', 'BRK', 'JPM', 'V',
@@ -13,10 +15,15 @@ const STOCK_UNIVERSE = [
     'LLY', 'HD', 'MRK', 'AVGO', 'COST'
 ]
 
-// Helper — pause execution for ms milliseconds
+// Cache object — stores fetched stock data in memory
+let stockCache = {
+    data: [],
+    lastUpdated: null,
+    isFetching: false
+}
+
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-// Helper — fetch live quote data for a symbol
 const fetchQuote = async (symbol) => {
     const response = await axios.get(BASE_URL, {
         params: {
@@ -27,10 +34,7 @@ const fetchQuote = async (symbol) => {
     })
 
     const quote = response.data['Global Quote']
-
-    if (!quote || Object.keys(quote).length === 0) {
-        return null
-    }
+    if (!quote || Object.keys(quote).length === 0) return null
 
     return {
         symbol: quote['01. symbol'],
@@ -41,7 +45,6 @@ const fetchQuote = async (symbol) => {
     }
 }
 
-// Helper — fetch fundamental overview data for a symbol
 const fetchOverview = async (symbol) => {
     const response = await axios.get(BASE_URL, {
         params: {
@@ -52,10 +55,7 @@ const fetchOverview = async (symbol) => {
     })
 
     const data = response.data
-
-    if (!data || !data.Symbol) {
-        return null
-    }
+    if (!data || !data.Symbol) return null
 
     return {
         peRatio: parseFloat(data.PERatio) || null,
@@ -67,7 +67,6 @@ const fetchOverview = async (symbol) => {
     }
 }
 
-// Helper — fetch both quote and overview, combine into one object
 const fetchStockData = async (symbol) => {
     const quote = await fetchQuote(symbol)
     await delay(1200)
@@ -77,16 +76,53 @@ const fetchStockData = async (symbol) => {
 
     return {
         ...quote,
-        ...overview
+        ...(overview || {})
     }
 }
 
-// Helper — check if a stock passes all active filters
+// Fetches all stocks and populates the cache
+const refreshCache = async () => {
+    if (USE_MOCK_DATA) {
+        stockCache.data = mockStocks
+        stockCache.lastUpdated = new Date()
+        console.log('Using mock data —', mockStocks.length, 'stocks loaded')
+        return
+    }
+
+    if (stockCache.isFetching) return
+    stockCache.isFetching = true
+    console.log('Cache refresh started...')
+
+    const freshData = []
+
+    for (const symbol of STOCK_UNIVERSE) {
+        try {
+            const stock = await fetchStockData(symbol)
+            if (stock) freshData.push(stock)
+            console.log(`Fetched ${symbol}`)
+        } catch (err) {
+            console.error(`Failed to fetch ${symbol}:`, err.message)
+        }
+        await delay(15000)
+    }
+
+    stockCache.data = freshData
+    stockCache.lastUpdated = new Date()
+    stockCache.isFetching = false
+    console.log(`Cache refreshed with ${freshData.length} stocks`)
+}
+
+// Refresh cache every hour
+const ONE_HOUR = 60 * 60 * 1000
+setInterval(refreshCache, ONE_HOUR)
+
+// Start fetching immediately when server boots
+refreshCache()
+
 const passesFilters = (stock, filters) => {
     const {
         minPrice, maxPrice,
-        minVolume,
-        minChange,
+        minVolume, minChange,
         maxPERatio, minDividendYield,
         minEPS, minMarketCap
     } = filters
@@ -126,15 +162,13 @@ router.get('/quote/:symbol', async (req, res) => {
             return res.status(404).json({ error: `Stock symbol ${symbol} not found` })
         }
 
-        const stockData = {
+        res.json({
             symbol: quote['01. symbol'],
             price: parseFloat(quote['05. price']),
             change: parseFloat(quote['09. change']),
             changePercent: quote['10. change percent'],
             volume: parseInt(quote['06. volume'])
-        }
-
-        res.json(stockData)
+        })
 
     } catch (error) {
         console.error('Alpha Vantage error:', error.message)
@@ -142,17 +176,32 @@ router.get('/quote/:symbol', async (req, res) => {
     }
 })
 
-// POST /api/stocks/screen
-router.post('/screen', async (req, res) => {
+// GET /api/stocks/cache/status
+router.get('/cache/status', (req, res) => {
+    res.json({
+        stockCount: stockCache.data.length,
+        lastUpdated: stockCache.lastUpdated,
+        isFetching: stockCache.isFetching
+    })
+})
 
+// POST /api/stocks/screen
+router.post('/screen', (req, res) => {
     if (!req.body) {
         return res.status(400).json({ error: 'Request body is missing' })
     }
 
-    const { filters } = req.body
+    // If cache is empty, tell the client to wait
+    if (stockCache.data.length === 0) {
+        return res.status(503).json({
+            error: 'Stock data is still loading. Please wait a few minutes and try again.',
+            isFetching: stockCache.isFetching
+        })
+    }
 
-    // Validate and clean filters
+    const { filters } = req.body
     const cleanFilters = {}
+
     if (filters) {
         const filterDefs = [
             { key: 'minPrice', parse: parseFloat },
@@ -176,28 +225,13 @@ router.post('/screen', async (req, res) => {
         }
     }
 
-    try {
-        const results = []
+    const results = stockCache.data.filter(stock => passesFilters(stock, cleanFilters))
 
-        for (const symbol of STOCK_UNIVERSE) {
-            const stock = await fetchStockData(symbol)
-
-            if (stock && passesFilters(stock, cleanFilters)) {
-                results.push(stock)
-            }
-
-            await delay(15000)
-        }
-
-        res.json({
-            total: results.length,
-            stocks: results
-        })
-
-    } catch (error) {
-        console.error('Screener error:', error.message)
-        res.status(500).json({ error: 'Failed to screen stocks' })
-    }
+    res.json({
+        total: results.length,
+        lastUpdated: stockCache.lastUpdated,
+        stocks: results
+    })
 })
 
 module.exports = router
