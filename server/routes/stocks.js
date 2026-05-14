@@ -3,7 +3,7 @@ const router = express.Router()
 const axios = require('axios')
 
 const mockStocks = require('../mockData')
-const USE_MOCK_DATA = false
+const USE_MOCK_DATA = true
 
 const API_KEY = process.env.ALPHA_VANTAGE_API_KEY
 const BASE_URL = 'https://www.alphavantage.co/query'
