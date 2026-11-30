@@ -1,8 +1,34 @@
-# Stock Screener
+# Full-Stack Stock Screener
 
-[![CI](https://github.com/kuriansbiju/stock-screener/actions/workflows/ci.yml/badge.svg)](https://github.com/kuriansbiju/stock-screener/actions/workflows/ci.yml)
+**React · Node.js · Express · Alpha Vantage API · the 20 largest US stocks**
 
-A full-stack web app for screening the 20 largest US stocks by price, volume, valuation, dividends and earnings. It uses live market data from the [Alpha Vantage API](https://www.alphavantage.co/).
+<p>
+  <a href="https://github.com/kuriansbiju/stock-screener/actions/workflows/ci.yml"><img src="https://github.com/kuriansbiju/stock-screener/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB" alt="React">
+  <img src="https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white" alt="Vite">
+  <img src="https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white" alt="Node.js">
+  <img src="https://img.shields.io/badge/Express-000000?logo=express&logoColor=white" alt="Express">
+  <img src="https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black" alt="JavaScript">
+  <img src="https://img.shields.io/badge/GitHub%20Actions-2088FF?logo=githubactions&logoColor=white" alt="GitHub Actions">
+  <img src="https://img.shields.io/badge/Vercel-000000?logo=vercel&logoColor=white" alt="Vercel">
+  <img src="https://img.shields.io/badge/Render-46E3B7?logo=render&logoColor=black" alt="Render">
+</p>
+
+I built and deployed a full-stack web app that screens the largest US companies by price, volume, valuation, dividends and earnings, using live market data. The React frontend talks to an Express REST API that I designed. The main engineering challenge was the data source: Alpha Vantage's free tier allows only **25 API calls a day**, but a full refresh of 20 stocks needs 40. I solved this with a **budgeted background cache**. It tracks every call against rolling daily and per-minute limits, prioritises the most out-of-date data, and saves its state to disk across restarts. As a result, screens return instantly without ever going over the quota.
+
+**[Try the live demo →](https://stock-screener-eight-pi.vercel.app)**
+<sub>The API runs on Render's free tier, so the first request after a quiet period can take up to a minute while it wakes up.</sub>
+
+## At a glance
+
+| | |
+|---|---|
+| **Filters** | 7 combinable filters: price range, volume, P/E, dividend yield, EPS, market cap |
+| **API usage** | About 23 calls/day, kept under the 25/day and 5/minute free-tier limits |
+| **Screen speed** | Served from memory, with no API call per request |
+| **Testing** | 26 unit tests, including a 14-day simulation of API usage |
+| **CI** | GitHub Actions runs the tests, lint and build on every push |
+| **Hosting** | Frontend on Vercel, API on Render |
 
 <p align="center">
   <img src="docs/screenshot.png" alt="Stock Screener screenshot" width="600">
@@ -28,7 +54,7 @@ A full-stack web app for screening the 20 largest US stocks by price, volume, va
 | Data     | Alpha Vantage (`GLOBAL_QUOTE`, `OVERVIEW`)   |
 | Testing  | Node's built-in test runner (`node:test`)    |
 | CI       | GitHub Actions (lint, build, test)           |
-| Hosting  | Render (API)                                 |
+| Hosting  | Vercel (frontend), Render (API)              |
 
 ## Architecture
 
