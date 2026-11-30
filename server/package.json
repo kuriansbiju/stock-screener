@@ -1,13 +1,19 @@
 {
-  "name": "server",
+  "name": "stock-screener-server",
   "version": "1.0.0",
-  "description": "",
+  "description": "Express API that screens large-cap US stocks using Alpha Vantage market data",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "test": "node --test"
   },
-  "keywords": [],
+  "keywords": [
+    "stocks",
+    "screener",
+    "express",
+    "alpha-vantage"
+  ],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
@@ -19,5 +25,8 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
