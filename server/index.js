@@ -2,10 +2,11 @@ require('dotenv').config()
 
 const express = require('express')
 const cors = require('cors')
-const stockRoutes = require('./routes/stocks')
-const stockCache = require('./services/stockCache')
+const { createStockRouter } = require('./routes/stocks')
+const { createStockCache } = require('./services/stockCache')
 
 const app = express()
+const stockCache = createStockCache()
 
 // Restrict CORS to configured origins in production; allow all in development.
 const allowedOrigins = process.env.CORS_ORIGIN
@@ -19,7 +20,7 @@ app.get('/', (req, res) => {
     res.json({ status: 'ok', service: 'stock-screener-api' })
 })
 
-app.use('/api/stocks', stockRoutes)
+app.use('/api/stocks', createStockRouter(stockCache))
 
 // Fallback error handler so unexpected errors return JSON, not HTML
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars

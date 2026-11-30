@@ -28,5 +28,10 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "nodemonConfig": {
+    "ignore": [
+      ".cache/*"
+    ]
   }
 }

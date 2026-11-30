@@ -10,9 +10,10 @@ A full-stack web app for screening the 20 largest US stocks by price, volume, va
 
 - **Seven combinable filters:** price range, daily volume, P/E ratio, dividend yield, EPS and market cap
 - **Live market data:** real-time quotes merged with company fundamentals for each stock
-- **Instant results:** screens run against an in-memory cache that refreshes in the background every hour
+- **Instant results:** screens run against an in-memory cache, so a screen never waits on the API
 - **Input validation:** the API validates every filter and returns clear `4xx` errors
-- **Rate-limit aware:** detects Alpha Vantage throttling, stops the refresh early and keeps the last good data
+- **Built for the free API tier:** a call budget keeps the app inside Alpha Vantage's 25 requests/day and 5/minute limits
+- **Survives restarts:** the cache and call history are saved to disk, so a restart doesn't re-spend the day's quota
 - **Mock data mode:** develop and demo offline without spending API quota
 - **Responsive UI:** human-readable formatting for market caps, percentages and timestamps
 
@@ -46,7 +47,15 @@ A full-stack web app for screening the 20 largest US stocks by price, volume, va
 
 ### Design decisions
 
-- **Background cache instead of per-request fetching.** The Alpha Vantage free tier is heavily rate limited, and loading 20 stocks takes several minutes. The server fetches the stock universe in the background and keeps it in memory, so a screen request responds in milliseconds and doesn't use API quota.
+- **Background cache instead of per-request fetching.** Screen requests are served from memory in milliseconds and never call the API.
+- **Budgeted, prioritised refreshes.** The free tier allows 25 calls/day, but a full reload of 20 stocks needs 40. Instead of reloading everything, the cache:
+  - refreshes prices daily and fundamentals weekly, since P/E and EPS rarely change;
+  - tracks every call in a rolling 24-hour and 1-minute window (`lib/requestBudget.js`);
+  - spends calls on the most important data first: missing prices, then missing fundamentals, then the oldest data (`lib/refreshPlan.js`);
+  - updates stocks one at a time, so a refresh cut short by the limit never loses data.
+
+  Steady state is about 23 calls/day. On a fresh start, every price loads on day one and the fundamentals fill in over the next few days.
+- **Fail-safe API usage.** If Alpha Vantage reports throttling, the refresh stops for the day. After repeated network errors it pauses until the next cycle. A ticker that returns no data isn't retried until its data would be due anyway.
 - **Pure filtering module.** All screening logic lives in `server/lib/filters.js` and does no I/O, so it is easy to unit test and extend. Adding a filter is a one-line entry in `FILTER_DEFS`.
 - **Missing data excludes a stock.** If a filter is active and a stock has no value for that field (for example, no dividend), the stock is excluded rather than silently passing.
 
@@ -67,6 +76,16 @@ npm run dev
 ```
 
 To run without an API key, set `USE_MOCK_DATA=true` in `server/.env`.
+
+| Variable | Default | Purpose |
+| -------- | ------- | ------- |
+| `ALPHA_VANTAGE_API_KEY` | none | Your API key |
+| `USE_MOCK_DATA` | `false` | Serve bundled sample data instead of calling the API |
+| `ALPHA_VANTAGE_DAILY_LIMIT` | `25` | Calls allowed per rolling 24 hours |
+| `ALPHA_VANTAGE_PER_MINUTE_LIMIT` | `5` | Calls allowed per minute |
+| `CACHE_FILE` | `server/.cache/stocks.json` | Where the cache is saved between restarts |
+| `CORS_ORIGIN` | all origins | Comma-separated allowed frontend origins |
+| `PORT` | `5000` | API port |
 
 ### 2. Start the frontend
 
@@ -91,8 +110,8 @@ cd client && npm run lint
 | Method | Endpoint                     | Description                                   |
 | ------ | ---------------------------- | --------------------------------------------- |
 | `POST` | `/api/stocks/screen`         | Screen the cached universe with filters       |
-| `GET`  | `/api/stocks/quote/:symbol`  | Live quote for a single ticker                |
-| `GET`  | `/api/stocks/cache/status`   | Cache size, freshness and refresh state       |
+| `GET`  | `/api/stocks/quote/:symbol`  | Quote for one ticker (cached when fresh)      |
+| `GET`  | `/api/stocks/cache/status`   | Cache freshness and remaining API calls       |
 | `GET`  | `/`                          | Health check                                  |
 
 **Example request**
@@ -129,10 +148,14 @@ stock-screener/
 └── server/                  # Express API
     ├── index.js             # App setup, CORS, error handling
     ├── routes/stocks.js     # HTTP endpoints
-    ├── lib/filters.js       # Filter parsing & matching (pure, tested)
+    ├── lib/
+    │   ├── filters.js       # Filter parsing & matching
+    │   ├── requestBudget.js # Rolling per-day / per-minute call limits
+    │   └── refreshPlan.js   # Decides which data to refresh next
     ├── services/
     │   ├── alphaVantage.js  # Alpha Vantage API client
-    │   └── stockCache.js    # Background refresh + in-memory cache
+    │   ├── stockCache.js    # Budgeted background refresh + cache
+    │   └── cacheStore.js    # Saves the cache to disk
     ├── mockData.js          # Sample data for offline development
     └── test/                # Unit tests
 ```
