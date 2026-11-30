@@ -51,8 +51,13 @@
   color: #374151;
 }
 
+.actions {
+  display: flex;
+  gap: 12px;
+}
+
 .screen-button {
-  width: 100%;
+  flex: 1;
   padding: 14px;
   font-size: 16px;
   font-weight: 600;
@@ -143,4 +148,37 @@
   font-size: 14px;
   color: #6b7280;
   margin-bottom: 16px;
+}
+
+.reset-button {
+  padding: 14px 24px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #374151;
+  background-color: white;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.reset-button:hover:not(:disabled) {
+  background-color: #f9fafb;
+}
+
+.results-card {
+  margin-top: 24px;
+}
+
+.table-wrapper {
+  overflow-x: auto;
+}
+
+.last-updated {
+  color: #9ca3af;
+}
+
+@media (max-width: 600px) {
+  .filters-grid {
+    grid-template-columns: 1fr;
+  }
 }
