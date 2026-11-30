@@ -4,7 +4,9 @@
 
 A full-stack web app for screening the 20 largest US stocks by price, volume, valuation, dividends and earnings. It uses live market data from the [Alpha Vantage API](https://www.alphavantage.co/).
 
-![Stock Screener screenshot](docs/screenshot.png)
+<p align="center">
+  <img src="docs/screenshot.png" alt="Stock Screener screenshot" width="600">
+</p>
 
 ## Features
 
