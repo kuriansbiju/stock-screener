@@ -247,7 +247,7 @@ const mockStocks = [
         week52Low: 512.19
     },
     {
-        symbol: 'BRK',
+        symbol: 'BRK-B',
         price: 385.20,
         change: 1.50,
         changePercent: '0.3906%',
