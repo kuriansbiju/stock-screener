@@ -1,9 +1,20 @@
 // Thin client for the Alpha Vantage API.
 const axios = require('axios')
 
-const BASE_URL = 'https://www.alphavantage.co/query'
+const BASE_URL = process.env.ALPHA_VANTAGE_BASE_URL || 'https://www.alphavantage.co/query'
 
 class RateLimitError extends Error {}
+class ApiKeyError extends Error {}
+
+// Alpha Vantage reports problems as HTTP 200 with a "Note" or "Information"
+// message. Work out which problem it is. The raw message can contain the API
+// key, so it is never passed on or logged.
+const classifyNotice = (message) => {
+    if (/api ?key/i.test(message) && /invalid|missing/i.test(message)) {
+        return new ApiKeyError('Alpha Vantage rejected the API key (invalid or missing)')
+    }
+    return new RateLimitError('Alpha Vantage rate limit reached')
+}
 
 const request = async (params) => {
     const response = await axios.get(BASE_URL, {
@@ -11,12 +22,9 @@ const request = async (params) => {
         timeout: 10000
     })
 
-    // Alpha Vantage returns HTTP 200 with a "Note" or "Information" message
-    // when the rate limit is hit, so detect that explicitly.
     const data = response.data || {}
-    if (data.Note || data.Information) {
-        throw new RateLimitError(data.Note || data.Information)
-    }
+    const notice = data.Note || data.Information
+    if (notice) throw classifyNotice(notice)
     return data
 }
 
@@ -57,4 +65,4 @@ const fetchOverview = async (symbol) => {
     }
 }
 
-module.exports = { fetchQuote, fetchOverview, RateLimitError }
+module.exports = { fetchQuote, fetchOverview, classifyNotice, RateLimitError, ApiKeyError }

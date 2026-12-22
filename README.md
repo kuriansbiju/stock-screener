@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Render-46E3B7?logo=render&logoColor=black" alt="Render">
 </p>
 
-I built and deployed a full-stack web app that screens the largest US companies by price, volume, valuation, dividends and earnings, using live market data. The React frontend talks to an Express REST API that I designed. The main engineering challenge was the data source: Alpha Vantage's free tier allows only **25 API calls a day**, but a full refresh of 20 stocks needs 40. I solved this with a **budgeted background cache**. It tracks every call against rolling daily and per-minute limits, prioritises the most out-of-date data, and saves its state to disk across restarts. As a result, screens return instantly without ever going over the quota.
+I built and deployed a full-stack web app that screens the largest US companies by price, volume, valuation, dividends and earnings, using live market data. The React frontend talks to an Express REST API that I designed. The main engineering challenge was getting reliable data on free infrastructure. Alpha Vantage's free tier allows only **25 API calls a day**, but a full refresh of 20 stocks needs 40. On top of that, the free API host sleeps when idle and loses its memory on every wake-up. I solved this by separating data collection from serving. A **scheduled GitHub Actions job** refreshes the most out-of-date data once a day within a tracked call budget, and publishes a JSON snapshot. The API loads that snapshot on startup, so it wakes instantly and never spends API quota. If no snapshot can be loaded, it falls back to built-in sample data and the page says so.
 
 **[Try the live demo →](https://stock-screener-eight-pi.vercel.app)**
 <sub>The API runs on Render's free tier, so the first request after a quiet period can take up to a minute while it wakes up.</sub>
@@ -24,9 +24,9 @@ I built and deployed a full-stack web app that screens the largest US companies 
 | | |
 |---|---|
 | **Filters** | 7 combinable filters: price range, volume, P/E, dividend yield, EPS, market cap |
-| **API usage** | About 23 calls/day, kept under the 25/day and 5/minute free-tier limits |
-| **Screen speed** | Served from memory, with no API call per request |
-| **Testing** | 26 unit tests, including a 14-day simulation of API usage |
+| **Data pipeline** | Daily GitHub Actions job, about 23 Alpha Vantage calls/day, under the 25/day and 5/minute limits |
+| **Screen speed** | Served from memory; the API never calls Alpha Vantage |
+| **Testing** | 37 unit tests, including a 14-day simulation of API usage |
 | **CI** | GitHub Actions runs the tests, lint and build on every push |
 | **Hosting** | Frontend on Vercel, API on Render |
 
@@ -37,12 +37,13 @@ I built and deployed a full-stack web app that screens the largest US companies 
 ## Features
 
 - **Seven combinable filters:** price range, daily volume, P/E ratio, dividend yield, EPS and market cap
-- **Live market data:** real-time quotes merged with company fundamentals for each stock
-- **Instant results:** screens run against an in-memory cache, so a screen never waits on the API
+- **Market data pipeline:** daily quotes merged with company fundamentals for each stock
+- **Instant results:** screens run against data held in memory, so a screen never waits on the API
 - **Input validation:** the API validates every filter and returns clear `4xx` errors
-- **Built for the free API tier:** a call budget keeps the app inside Alpha Vantage's 25 requests/day and 5/minute limits
-- **Survives restarts:** the cache and call history are saved to disk, so a restart doesn't re-spend the day's quota
-- **Mock data mode:** develop and demo offline without spending API quota
+- **Built for the free API tier:** a call budget keeps the data job inside Alpha Vantage's 25 requests/day and 5/minute limits
+- **Built for free hosting:** the API wakes from sleep instantly, and the page warms it up as soon as it opens
+- **Always works:** if live data is unavailable, the app serves sample data and tells the user
+- **Mock data mode:** develop and demo offline without an API key
 - **Responsive UI:** human-readable formatting for market caps, percentages and timestamps
 
 ## Tech Stack
@@ -53,37 +54,43 @@ I built and deployed a full-stack web app that screens the largest US companies 
 | Backend  | Node.js, Express 5, Axios                    |
 | Data     | Alpha Vantage (`GLOBAL_QUOTE`, `OVERVIEW`)   |
 | Testing  | Node's built-in test runner (`node:test`)    |
-| CI       | GitHub Actions (lint, build, test)           |
+| CI       | GitHub Actions (lint, build, test, daily data job) |
 | Hosting  | Vercel (frontend), Render (API)              |
 
 ## Architecture
 
 ```
-┌──────────────┐   POST /api/stocks/screen   ┌────────────────────────────┐
-│ React client │ ──────────────────────────▶ │ Express API                │
-│  (Vite)      │ ◀────────────────────────── │                            │
-└──────────────┘      filtered results       │  routes/stocks.js          │
-                                             │      │                     │
-                                             │      ▼                     │
-                                             │  lib/filters.js  (pure)    │
-                                             │  services/stockCache.js ◀──┼── hourly refresh
-                                             │      │                     │
-                                             │      ▼                     │
-                                             │  services/alphaVantage.js ─┼──▶ Alpha Vantage API
-                                             └────────────────────────────┘
+  Once a day                                         On every request
+  ──────────                                         ────────────────
+┌──────────────────────────┐                      ┌──────────────┐
+│ GitHub Actions           │                      │ React client │
+│ update-data.yml          │                      │ (Vercel)     │
+│                          │                      └──────┬───────┘
+│ scripts/updateSnapshot.js│                             │ POST /api/stocks/screen
+│   stockCache.js          │                             ▼
+│   lib/refreshPlan.js     │                      ┌─────────────────────────┐
+│   lib/requestBudget.js   │                      │ Express API (Render)    │
+│   alphaVantage.js ───────┼──▶ Alpha Vantage     │                         │
+└────────────┬─────────────┘                      │  routes/stocks.js       │
+             │ publishes                          │  lib/filters.js         │
+             ▼                                    │  snapshotSource.js      │
+   stocks.json on the `data` branch ─────────────▶│   (falls back to sample │
+                                    loaded on     │    data if unavailable) │
+                                    startup and   └─────────────────────────┘
+                                    every 30 min
 ```
 
 ### Design decisions
 
-- **Background cache instead of per-request fetching.** Screen requests are served from memory in milliseconds and never call the API.
-- **Budgeted, prioritised refreshes.** The free tier allows 25 calls/day, but a full reload of 20 stocks needs 40. Instead of reloading everything, the cache:
+- **Collect data separately from serving it.** Render's free tier puts the API to sleep when idle and wipes its memory on every wake-up. If the API fetched its own data, each wake-up would spend the day's 25 calls again and leave later visitors with nothing. Instead, a scheduled job does all the fetching and publishes a snapshot, and the API only reads it. Wake-ups are instant and cost no API calls.
+- **Budgeted, prioritised refreshes.** A full reload of 20 stocks needs 40 calls, but the free tier allows 25 a day. Instead of reloading everything, each daily run:
   - refreshes prices daily and fundamentals weekly, since P/E and EPS rarely change;
-  - tracks every call in a rolling 24-hour and 1-minute window (`lib/requestBudget.js`);
+  - paces calls within the 5-per-minute limit (`lib/requestBudget.js`);
   - spends calls on the most important data first: missing prices, then missing fundamentals, then the oldest data (`lib/refreshPlan.js`);
-  - updates stocks one at a time, so a refresh cut short by the limit never loses data.
+  - updates stocks one at a time, so a run cut short by the limit never loses data.
 
-  Steady state is about 23 calls/day. On a fresh start, every price loads on day one and the fundamentals fill in over the next few days.
-- **Fail-safe API usage.** If Alpha Vantage reports throttling, the refresh stops for the day. After repeated network errors it pauses until the next cycle. A ticker that returns no data isn't retried until its data would be due anyway.
+  Steady state is about 23 calls a day. On a fresh start, every price loads on day one and the fundamentals fill in over the next few days.
+- **Fail loudly, degrade gracefully.** The job tells an invalid API key apart from throttling and fails visibly in GitHub Actions for either one, while keeping the last good snapshot. The API keeps its last good snapshot when a reload fails, and serves labelled sample data if it has never loaded one. Alpha Vantage's own error messages can contain the API key, so they are never logged.
 - **Pure filtering module.** All screening logic lives in `server/lib/filters.js` and does no I/O, so it is easy to unit test and extend. Adding a filter is a one-line entry in `FILTER_DEFS`.
 - **Missing data excludes a stock.** If a filter is active and a stock has no value for that field (for example, no dividend), the stock is excluded rather than silently passing.
 
@@ -99,21 +106,25 @@ I built and deployed a full-stack web app that screens the largest US companies 
 ```bash
 cd server
 npm install
-cp .env.example .env   # then add your ALPHA_VANTAGE_API_KEY
+cp .env.example .env
 npm run dev
 ```
 
-To run without an API key, set `USE_MOCK_DATA=true` in `server/.env`.
+With no further setup, the API loads the published snapshot, or sample data if it can't reach it. To build your own snapshot from live data, add your `ALPHA_VANTAGE_API_KEY` to `server/.env`, run `npm run update-data`, and set `SNAPSHOT_URL=.cache/stocks.json`.
 
 | Variable | Default | Purpose |
 | -------- | ------- | ------- |
-| `ALPHA_VANTAGE_API_KEY` | none | Your API key |
-| `USE_MOCK_DATA` | `false` | Serve bundled sample data instead of calling the API |
-| `ALPHA_VANTAGE_DAILY_LIMIT` | `25` | Calls allowed per rolling 24 hours |
-| `ALPHA_VANTAGE_PER_MINUTE_LIMIT` | `5` | Calls allowed per minute |
-| `CACHE_FILE` | `server/.cache/stocks.json` | Where the cache is saved between restarts |
+| `SNAPSHOT_URL` | the `data` branch's `stocks.json` | Where the API loads data from (URL or file path) |
+| `USE_MOCK_DATA` | `false` | Always serve the bundled sample data |
 | `CORS_ORIGIN` | all origins | Comma-separated allowed frontend origins |
 | `PORT` | `5000` | API port |
+| `ALPHA_VANTAGE_API_KEY` | none | Data job only: your API key |
+| `ALPHA_VANTAGE_DAILY_LIMIT` | `25` | Data job only: calls allowed per run |
+| `ALPHA_VANTAGE_PER_MINUTE_LIMIT` | `5` | Data job only: calls allowed per minute |
+
+### Daily data job
+
+`.github/workflows/update-data.yml` runs on weekdays after the US market closes, and can also be started by hand from the Actions tab. It needs an `ALPHA_VANTAGE_API_KEY` repository secret (Settings → Secrets and variables → Actions). Each run updates `stocks.json` on the `data` branch.
 
 ### 2. Start the frontend
 
@@ -137,9 +148,9 @@ cd client && npm run lint
 
 | Method | Endpoint                     | Description                                   |
 | ------ | ---------------------------- | --------------------------------------------- |
-| `POST` | `/api/stocks/screen`         | Screen the cached universe with filters       |
-| `GET`  | `/api/stocks/quote/:symbol`  | Quote for one ticker (cached when fresh)      |
-| `GET`  | `/api/stocks/cache/status`   | Cache freshness and remaining API calls       |
+| `POST` | `/api/stocks/screen`         | Screen the stock universe with filters        |
+| `GET`  | `/api/stocks/quote/:symbol`  | Latest quote for a stock in the universe      |
+| `GET`  | `/api/stocks/status`         | Data source (`snapshot` or `sample`) and age  |
 | `GET`  | `/`                          | Health check                                  |
 
 **Example request**
@@ -156,6 +167,7 @@ curl -X POST http://localhost:5000/api/stocks/screen \
 {
   "total": 4,
   "universeSize": 20,
+  "source": "snapshot",
   "lastUpdated": "2026-11-30T16:07:11.170Z",
   "stocks": [
     { "symbol": "JPM", "price": 198.4, "peRatio": 11.8, "dividendYield": 0.0235, "eps": 16.23, "...": "..." }
@@ -181,16 +193,19 @@ stock-screener/
     │   ├── requestBudget.js # Rolling per-day / per-minute call limits
     │   └── refreshPlan.js   # Decides which data to refresh next
     ├── services/
-    │   ├── alphaVantage.js  # Alpha Vantage API client
-    │   ├── stockCache.js    # Budgeted background refresh + cache
-    │   └── cacheStore.js    # Saves the cache to disk
-    ├── mockData.js          # Sample data for offline development
-    └── test/                # Unit tests
+    │   ├── snapshotSource.js # Loads the published snapshot for the API
+    │   ├── stockCache.js     # Budgeted refresh used by the data job
+    │   ├── alphaVantage.js   # Alpha Vantage API client
+    │   └── cacheStore.js     # Reads and writes the snapshot file
+    ├── scripts/
+    │   └── updateSnapshot.js # Daily data job entry point
+    ├── mockData.js           # Sample data for fallback and offline development
+    └── test/                 # Unit tests
 ```
 
 ## Roadmap
 
 - Sortable result columns
-- Expand the stock universe (e.g. the full S&P 500) with a persistent cache such as Redis
+- Expand the stock universe (e.g. the full S&P 500), which would need a premium API plan
 - Saved screens and CSV export
 - Additional technical indicators (moving averages, RSI)

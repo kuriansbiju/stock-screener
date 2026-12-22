@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "update-data": "node scripts/updateSnapshot.js .cache/stocks.json"
   },
   "keywords": [
     "stocks",

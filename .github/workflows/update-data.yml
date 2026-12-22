@@ -1,0 +1,62 @@
+name: Update stock data
+
+# Fetches fresh market data once a day and publishes it as stocks.json on the
+# `data` branch, which the API loads. Needs the ALPHA_VANTAGE_API_KEY secret.
+
+on:
+  schedule:
+    # 22:17 UTC on weekdays, after the US market closes
+    - cron: '17 22 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Download the current snapshot
+        run: |
+          if git fetch --depth=1 origin data; then
+            git show origin/data:stocks.json > "$RUNNER_TEMP/stocks.json"
+          else
+            echo "No data branch yet, starting a new snapshot"
+          fi
+
+      - name: Refresh the snapshot from Alpha Vantage
+        working-directory: server
+        env:
+          ALPHA_VANTAGE_API_KEY: ${{ secrets.ALPHA_VANTAGE_API_KEY }}
+        run: node scripts/updateSnapshot.js "$RUNNER_TEMP/stocks.json"
+
+      - name: Publish to the data branch
+        run: |
+          mkdir "$RUNNER_TEMP/publish"
+          cp "$RUNNER_TEMP/stocks.json" "$RUNNER_TEMP/publish/stocks.json"
+          cd "$RUNNER_TEMP/publish"
+          git init -q -b data
+          git add stocks.json
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Update stock data"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

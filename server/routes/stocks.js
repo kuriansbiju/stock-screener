@@ -1,43 +1,35 @@
 const express = require('express')
 
-const { RateLimitError } = require('../services/alphaVantage')
 const { parseFilters, passesFilters, FilterValidationError } = require('../lib/filters')
 
 // Tickers like AAPL, plus share classes like BRK-B / BRK.B
 const SYMBOL_PATTERN = /^[A-Z]{1,5}([.-][A-Z])?$/
 
-const createStockRouter = (stockCache) => {
+// dataSource provides getStocks(), getStatus() and getQuote(symbol)
+const createStockRouter = (dataSource) => {
     const router = express.Router()
 
-    // GET /api/stocks/quote/:symbol: live quote for a single symbol
-    router.get('/quote/:symbol', async (req, res) => {
+    // GET /api/stocks/quote/:symbol: latest quote for a stock in the universe
+    router.get('/quote/:symbol', (req, res) => {
         const symbol = req.params.symbol.toUpperCase().trim()
 
         if (!SYMBOL_PATTERN.test(symbol)) {
             return res.status(400).json({ error: 'Invalid stock symbol' })
         }
 
-        try {
-            const quote = await stockCache.getQuote(symbol)
-            if (!quote) {
-                return res.status(404).json({ error: `Stock symbol ${symbol} not found` })
-            }
-            res.json(quote)
-        } catch (err) {
-            if (err instanceof RateLimitError) {
-                return res.status(429).json({ error: 'API rate limit reached. Try again later.' })
-            }
-            console.error('Alpha Vantage error:', err.message)
-            res.status(502).json({ error: 'Failed to fetch stock data' })
+        const quote = dataSource.getQuote(symbol)
+        if (!quote) {
+            return res.status(404).json({ error: `${symbol} is not in the screening universe` })
         }
+        res.json(quote)
     })
 
-    // GET /api/stocks/cache/status: cache health and freshness
-    router.get('/cache/status', (req, res) => {
-        res.json(stockCache.getStatus())
+    // GET /api/stocks/status: where the data comes from and how fresh it is
+    router.get('/status', (req, res) => {
+        res.json(dataSource.getStatus())
     })
 
-    // POST /api/stocks/screen: filter the cached universe
+    // POST /api/stocks/screen: filter the stock universe
     router.post('/screen', (req, res) => {
         let filters
         try {
@@ -49,22 +41,15 @@ const createStockRouter = (stockCache) => {
             throw err
         }
 
-        const stocks = stockCache.getStocks()
-        const status = stockCache.getStatus()
-
-        if (stocks.length === 0) {
-            return res.status(503).json({
-                error: 'Stock data is still loading. Please wait a few minutes and try again.',
-                isFetching: status.isFetching
-            })
-        }
-
+        const stocks = dataSource.getStocks()
+        const { source, lastUpdated } = dataSource.getStatus()
         const results = stocks.filter((stock) => passesFilters(stock, filters))
 
         res.json({
             total: results.length,
             universeSize: stocks.length,
-            lastUpdated: status.lastUpdated,
+            source,
+            lastUpdated,
             stocks: results
         })
     })

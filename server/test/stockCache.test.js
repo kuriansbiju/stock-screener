@@ -5,6 +5,7 @@ const { createStockCache, STOCK_UNIVERSE } = require('../services/stockCache')
 const { memoryStore } = require('../services/cacheStore')
 
 class RateLimitError extends Error {}
+class ApiKeyError extends Error {}
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
@@ -15,6 +16,7 @@ const setup = ({ symbols = STOCK_UNIVERSE, store = memoryStore(), quote, overvie
     const calls = []
     const api = {
         RateLimitError,
+        ApiKeyError,
         fetchQuote: async (symbol) => {
             calls.push({ symbol, type: 'quote', at: clock.t })
             return quote ? quote(symbol) : { symbol, price: 100, volume: 1000, change: 1 }
@@ -28,7 +30,6 @@ const setup = ({ symbols = STOCK_UNIVERSE, store = memoryStore(), quote, overvie
         symbols,
         api,
         store,
-        useMockData: false,
         now: () => clock.t,
         wait: async (ms) => { clock.t += ms }
     })
@@ -95,6 +96,22 @@ test('stops immediately when Alpha Vantage reports a rate limit', async () => {
     assert.equal(calls.length, 3)
     assert.equal(cache.getStocks().length, 2)
     assert.equal(cache.getStatus().apiCallsRemaining, 0)
+})
+
+test('refresh reports what it did', async () => {
+    const { cache } = setup()
+    assert.deepEqual(await cache.refresh(), { due: 40, applied: 25, stoppedBy: 'budget_spent' })
+})
+
+test('stops on an invalid API key without using up the budget', async () => {
+    const { cache, calls } = setup({
+        quote: () => { throw new ApiKeyError('Alpha Vantage rejected the API key') }
+    })
+    const result = await cache.refresh()
+
+    assert.equal(result.stoppedBy, 'invalid_api_key')
+    assert.equal(calls.length, 1)
+    assert.equal(cache.getStatus().apiCallsRemaining, 24)
 })
 
 test('pauses after repeated network failures instead of burning the budget', async () => {
