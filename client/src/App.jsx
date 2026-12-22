@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
 import FilterPanel from './components/FilterPanel'
 import ResultsTable from './components/ResultsTable'
@@ -19,9 +19,24 @@ function App() {
   const [filters, setFilters] = useState(INITIAL_FILTERS)
   const [results, setResults] = useState([])
   const [lastUpdated, setLastUpdated] = useState(null)
+  const [dataSource, setDataSource] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [slow, setSlow] = useState(false)
   const [error, setError] = useState('')
   const [hasSearched, setHasSearched] = useState(false)
+
+  // The API is on free hosting that sleeps when idle. Wake it as soon as the
+  // page opens so it's usually ready by the time someone clicks Screen.
+  useEffect(() => {
+    fetch(`${API_URL}/`).catch(() => {})
+  }, [])
+
+  // Tell the user what's happening if the server is still waking up
+  useEffect(() => {
+    if (!loading) return
+    const timer = setTimeout(() => setSlow(true), 4000)
+    return () => clearTimeout(timer)
+  }, [loading])
 
   const handleFilterChange = (e) => {
     const { name, value } = e.target
@@ -66,10 +81,12 @@ function App() {
 
       setResults(data.stocks)
       setLastUpdated(data.lastUpdated)
+      setDataSource(data.source)
     } catch {
       setError('Could not reach the server. It may be waking up, so please try again in a minute.')
     } finally {
       setLoading(false)
+      setSlow(false)
     }
   }
 
@@ -99,6 +116,8 @@ function App() {
       <ResultsTable
         results={results}
         loading={loading}
+        slow={slow}
+        dataSource={dataSource}
         hasSearched={hasSearched}
         error={error}
         lastUpdated={lastUpdated}
