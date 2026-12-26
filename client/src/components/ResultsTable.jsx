@@ -9,7 +9,7 @@ const formatMarketCap = (value) => {
 const formatPercent = (value) => (value == null ? '—' : `${(value * 100).toFixed(2)}%`)
 const formatNumber = (value, digits = 2) => (value == null ? '—' : value.toFixed(digits))
 
-function ResultsTable({ results, loading, slow, dataSource, hasSearched, error, lastUpdated }) {
+function ResultsTable({ results, loading, slow, dataSource, hasSearched, error }) {
   if (loading) {
     return (
       <div className="card results-card">
@@ -42,16 +42,13 @@ function ResultsTable({ results, loading, slow, dataSource, hasSearched, error, 
   return (
     <section className="card results-card">
       <h2>Results</h2>
-      {(dataSource === 'sample' || dataSource === 'mock') && (
+      {dataSource === 'sample' && (
         <p className="sample-notice">
-          Live market data is unavailable right now, so these results use built-in sample data.
+          Results use a built-in sample data set, not live market prices.
         </p>
       )}
       <p className="results-count">
         {results.length} stock{results.length !== 1 ? 's' : ''} matched your filters
-        {lastUpdated && (
-          <span className="last-updated"> · Data as of {new Date(lastUpdated).toLocaleString()}</span>
-        )}
       </p>
       <div className="table-wrapper">
         <table className="results-table">

@@ -18,7 +18,6 @@ const INITIAL_FILTERS = {
 function App() {
   const [filters, setFilters] = useState(INITIAL_FILTERS)
   const [results, setResults] = useState([])
-  const [lastUpdated, setLastUpdated] = useState(null)
   const [dataSource, setDataSource] = useState(null)
   const [loading, setLoading] = useState(false)
   const [slow, setSlow] = useState(false)
@@ -80,7 +79,6 @@ function App() {
       }
 
       setResults(data.stocks)
-      setLastUpdated(data.lastUpdated)
       setDataSource(data.source)
     } catch {
       setError('Could not reach the server. It may be waking up, so please try again in a minute.')
@@ -120,7 +118,6 @@ function App() {
         dataSource={dataSource}
         hasSearched={hasSearched}
         error={error}
-        lastUpdated={lastUpdated}
       />
     </div>
   )

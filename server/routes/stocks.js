@@ -5,11 +5,11 @@ const { parseFilters, passesFilters, FilterValidationError } = require('../lib/f
 // Tickers like AAPL, plus share classes like BRK-B / BRK.B
 const SYMBOL_PATTERN = /^[A-Z]{1,5}([.-][A-Z])?$/
 
-// dataSource provides getStocks(), getStatus() and getQuote(symbol)
-const createStockRouter = (dataSource) => {
+// stocks: the data set to screen. source: label sent to the client ('sample').
+const createStockRouter = ({ stocks, source = 'sample' }) => {
     const router = express.Router()
 
-    // GET /api/stocks/quote/:symbol: latest quote for a stock in the universe
+    // GET /api/stocks/quote/:symbol: quote for a stock in the universe
     router.get('/quote/:symbol', (req, res) => {
         const symbol = req.params.symbol.toUpperCase().trim()
 
@@ -17,16 +17,18 @@ const createStockRouter = (dataSource) => {
             return res.status(400).json({ error: 'Invalid stock symbol' })
         }
 
-        const quote = dataSource.getQuote(symbol)
-        if (!quote) {
+        const stock = stocks.find((s) => s.symbol === symbol)
+        if (!stock) {
             return res.status(404).json({ error: `${symbol} is not in the screening universe` })
         }
-        res.json(quote)
+
+        const { price, change, changePercent, volume } = stock
+        res.json({ symbol, price, change, changePercent, volume })
     })
 
-    // GET /api/stocks/status: where the data comes from and how fresh it is
+    // GET /api/stocks/status: size of the data set and where it comes from
     router.get('/status', (req, res) => {
-        res.json(dataSource.getStatus())
+        res.json({ stockCount: stocks.length, source })
     })
 
     // POST /api/stocks/screen: filter the stock universe
@@ -41,15 +43,12 @@ const createStockRouter = (dataSource) => {
             throw err
         }
 
-        const stocks = dataSource.getStocks()
-        const { source, lastUpdated } = dataSource.getStatus()
         const results = stocks.filter((stock) => passesFilters(stock, filters))
 
         res.json({
             total: results.length,
             universeSize: stocks.length,
             source,
-            lastUpdated,
             stocks: results
         })
     })

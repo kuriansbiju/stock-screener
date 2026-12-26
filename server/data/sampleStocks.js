@@ -1,4 +1,7 @@
-const mockStocks = [
+// Sample data for the 20 largest US stocks, used as the app's data set.
+// Figures are illustrative, not live market prices.
+
+const sampleStocks = [
     {
         symbol: 'AAPL',
         price: 189.30,
@@ -261,4 +264,4 @@ const mockStocks = [
     }
 ]
 
-module.exports = mockStocks
+module.exports = sampleStocks

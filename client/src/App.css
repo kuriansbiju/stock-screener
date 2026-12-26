@@ -173,10 +173,6 @@
   overflow-x: auto;
 }
 
-.last-updated {
-  color: #9ca3af;
-}
-
 @media (max-width: 600px) {
   .filters-grid {
     grid-template-columns: 1fr;
